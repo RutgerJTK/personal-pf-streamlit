@@ -196,6 +196,19 @@ def _fx_history(cur: str, start: str, cache: dict) -> pd.Series | None:
         cache[cur] = res[0] if res else None
     return cache[cur]
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fx_daily(currency: str, start: str) -> pd.Series:
+    """Units of `currency` per 1 EUR, daily closes since `start` (YYYY-MM-DD).
+
+    For the Trading 212 parser: amounts in USD etc. on days without a nearby
+    trade rate in the export. Keyed on currency and start of year only, so the
+    shared cache holds no user data. Raises when Yahoo has nothing, so a failed
+    fetch isn't cached.
+    """
+    res = _history(f"EUR{currency}=X", start, adjusted=False)
+    if res is None:
+        raise LookupError(f"no EUR{currency} rates")
+    return res[0]
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Fetching price history…")
 def fetch_history(candidates: dict[str, tuple[str, ...]], start: str,

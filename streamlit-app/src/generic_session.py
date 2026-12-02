@@ -17,6 +17,9 @@ import streamlit as st
 from security_lookup import first_with_prices, rank_candidates, search_isin, security_type
 from t212_parser import ParseError, ParseResult, parse_trading212
 
+from market_data import fx_daily
+from security_lookup import first_with_prices, rank_candidates, search_isin, security_type
+
 FILES_KEY = "generic_files"            # list[(name, bytes)]
 OVERRIDES_KEY = "ticker_overrides"     # isin -> Yahoo symbol typed by the user
 SAMPLE_FILE = Path(__file__).resolve().parents[1] / "sample_data" / "trading212_sample.csv"
@@ -88,7 +91,7 @@ def parsed_or_stop(show_link: bool = True) -> ParseResult:
             st.page_link(DASHBOARD_PAGE, label="Go to the Dashboard", icon="📊")
         st.stop()
     try:
-        return parse_trading212(files())
+        return parse_trading212(files(), fx_lookup=fx_daily)
     except ParseError as exc:
         st.error(str(exc))
         st.stop()

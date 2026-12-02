@@ -78,6 +78,16 @@ with st.expander(f"Import details: {len(df)} transactions, "
     st.write(", ".join(f"{n} × {a.lower()}" for a, n in counts.items()))
     for w in rep.warnings:
         st.warning(w)
+    if rep.converted:
+        parts = []
+        for cur, n in rep.converted.items():
+            daily = rep.fx_daily_used.get(cur, 0)
+            parts.append(f"{n} in {cur}" + (f" ({daily} at the day's Yahoo rate)" if daily else ""))
+        st.caption("Amounts converted to EUR at Trading 212's own exchange rate from nearby trades: "
+                   + ", ".join(parts) + ". Cash held in another currency is valued at those rates, "
+                   "not today's.")
+    if rep.splits:        st.caption("Stock splits applied (earlier trades restated in post-split shares): "
+                   + "; ".join(rep.splits) + ".")
     if rep.corporate:
         st.warning(
             "Corporate actions found (" + ", ".join(f"{a}: {n}" for a, n in rep.corporate.items())

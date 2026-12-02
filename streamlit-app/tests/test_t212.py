@@ -92,6 +92,204 @@ def test_selling_more_than_bought_warns():
     assert any("earlier period" in w for w in res.report.warnings)
 
 
+# --- 2026 export layout: 'Time (UTC)', 'Gross Total', deposit fees, split pairs ---------
+HEADER_2026 = (
+    "Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,"
+    "Currency (Price / share),Exchange rate,Result,Currency (Result),Gross Total,"
+    "Currency (Gross Total),Withholding tax,Currency (Withholding tax),Charge amount,"
+    "Currency (Charge amount),Deposit fee,Currency (Deposit fee),"
+    "Currency conversion from amount,Currency (Currency conversion from amount),"
+    "Currency conversion to amount,Currency (Currency conversion to amount),"
+    "Currency conversion fee,Currency (Currency conversion fee)\n")
+# Synthetic rows in the exact shape of a real 2026 export (values made up).
+ROWS_2026 = [
+    "Deposit,2026-05-18 18:51:43,,,,Transaction ID: AAAA,dep-1,,,,,,,100.00,EUR,,,,,,,,,,,,",
+    # card deposit: 2007 charged, 7 fee, 2000 arrives
+    "Deposit,2026-06-03 14:22:54,,,,Transaction ID: BBBB,dep-2,,,,,,,2000.00,EUR,,,2007.00,EUR,-7.00,EUR,,,,,,",
+    # USD buys: rate is USD per EUR; total includes the FX fee
+    "Market buy,2026-05-19 14:09:11,US22788C1053,CRWD,Crowdstrike,,EOF1,0.100000,400.00,USD,1.16000,,,34.54,EUR,,,,,,,,,,,0.06,EUR",
+    "Market buy,2026-05-20 14:09:11,US22788C1053,CRWD,Crowdstrike,,EOF2,0.050000,420.00,USD,1.16000,,,18.13,EUR,,,,,,,,,,,0.03,EUR",
+    "Market buy,2026-05-19 14:10:08,US67066G1040,NVDA,Nvidia,,EOF3,2.000000,135.00,USD,1.16000,,,233.10,EUR,,,,,,,,,,,0.35,EUR",
+    # dividend without ID; rate is EUR per USD here, amount is BEFORE withholding tax:
+    # 2 x 0.2125 USD = 0.425 USD x 0.8788 = 0.3735 EUR gross; tax 0.06 USD = 0.0527 EUR -> 0.32 net
+    "Dividend (Dividend),2026-06-26 15:41:22,US67066G1040,NVDA,Nvidia,,,2.000000,0.2125,USD,0.878796,,,0.37,EUR,0.06,USD,,,,,,,,,,",
+    "Market sell,2026-06-24 14:09:23,US67066G1040,NVDA,Nvidia,,EOF4,0.500000,160.00,USD,1.13503,-0.88,EUR,70.39,EUR,,,,,,,,,,,0.11,EUR",
+    # 1 -> 4 split: 0.15 shares become 0.60, no cash moves
+    "Stock split close,2026-07-02 07:26:47,US22788C1053,CRWD,Crowdstrike,,SPL1,0.150000,500.00,USD,1.16360,0.00,EUR,64.46,EUR,,,,,,,,,,,,",
+    "Stock split open,2026-07-02 07:26:47,US22788C1053,CRWD,Crowdstrike,,SPL2,0.600000,125.00,USD,1.16360,,,64.46,EUR,,,,,,,,,,,,",
+]
+
+
+def _csv26(*rows: str) -> bytes:
+    return (HEADER_2026 + "\n".join(rows) + "\n").encode()
+
+
+def test_2026_export_parses():
+    res = parse_trading212([("from_2026.csv", _csv26(*ROWS_2026))])
+    df, rep = res.transactions, res.report
+    assert df["datetime"].min() == pd.Timestamp("2026-05-18 18:51:43")
+    # deposit fee: full amount in, fee as a cost; cash is what arrived
+    dep = df[df["action"] == "DEPOSIT"]["net_amount"].tolist()
+    assert sorted(dep) == [100.0, 2007.0]
+    assert df.loc[df["action"] == "FEE", "net_amount"].tolist() == [-7.0]
+    # dividend is net of withholding tax
+    assert df.loc[df["action"] == "DIVIDEND", "net_amount"].iloc[0] == pytest.approx(0.32)
+    # split restates the earlier CRWD buys: 0.15 -> 0.60 shares, cost unchanged
+    pos = engine.open_positions(df)
+    assert pos.loc["US22788C1053", "quantity"] == pytest.approx(0.6)
+    assert pos.loc["US22788C1053", "cost_basis"] == pytest.approx(34.54 + 18.13)
+    assert pos.loc["US67066G1040", "quantity"] == pytest.approx(1.5)
+    assert rep.splits == ["CRWD: 1 → 4 split on 02 Jul 2026"]
+    assert rep.corporate == {} and rep.warnings == []
+    assert res.cash == pytest.approx(100 + 2000 - 34.54 - 18.13 - 233.10 + 0.32 + 70.39)
+    assert res.securities.loc["US22788C1053", "ticker"] == "CRWD"
+
+
+def test_2026_overlapping_files_drop_dividends_without_id_once():
+    raw = _csv26(*ROWS_2026)
+    once = parse_trading212([("a.csv", raw)]).transactions
+    twice = parse_trading212([("a.csv", raw), ("b.csv", raw)])
+    assert twice.report.duplicates == len(ROWS_2026)
+    assert len(twice.transactions) == len(once)
+    assert (twice.transactions["action"] == "DIVIDEND").sum() == 1
+
+
+def test_dividend_already_net_is_not_taxed_twice():
+    # Same dividend, but the amount column holds the NET amount (0.32): left as is,
+    # whatever the column is called.
+    row = ("Dividend (Dividend),2026-06-26 15:41:22,US67066G1040,NVDA,Nvidia,,,2.000000,0.2125,USD,"
+           "0.878796,,,0.32,EUR,0.06,USD,,,,,,,,,,")
+    res = parse_trading212([("x.csv", _csv26(ROWS_2026[0], row))])
+    assert res.transactions.loc[res.transactions["action"] == "DIVIDEND", "net_amount"].iloc[0] == pytest.approx(0.32)
+
+
+def test_dividend_rate_in_either_direction():
+    # Rate written as USD per EUR (1.1379) instead of EUR per USD: same result.
+    row = ("Dividend (Dividend),2026-06-26 15:41:22,US67066G1040,NVDA,Nvidia,,,2.000000,0.2125,USD,"
+           "1.137920,,,0.37,EUR,0.06,USD,,,,,,,,,,")
+    res = parse_trading212([("x.csv", _csv26(ROWS_2026[0], row))])
+    assert res.transactions.loc[res.transactions["action"] == "DIVIDEND", "net_amount"].iloc[0] == pytest.approx(0.32)
+
+
+def test_dividend_tax_in_eur_and_too_small_to_tell():
+    rows = [
+        # tax already in EUR
+        "Dividend (Dividend),2026-06-26 15:41:22,NL0010273215,ASML,ASML,,,1.0,1.60,EUR,1.0,,,1.60,EUR,0.24,EUR,,,,,,,,,,",
+        # a cent-sized dividend: can't tell gross from net, so the column name decides (gross)
+        "Dividend (Dividend),2026-06-11 16:17:34,US5949181045,MSFT,Microsoft,,,0.011509,0.7735,USD,0.865973,,,0.01,EUR,0.00,USD,,,,,,,,,,",
+    ]
+    df = parse_trading212([("x.csv", _csv26(ROWS_2026[0], *rows))]).transactions
+    div = df[df["action"] == "DIVIDEND"].set_index("isin")["net_amount"]
+    assert div["NL0010273215"] == pytest.approx(1.36)
+    assert div["US5949181045"] == pytest.approx(0.01)
+
+
+def test_split_with_missing_history_warns_but_uses_the_ratio():
+    rows = [r for r in ROWS_2026 if "EOF2" not in r]        # second CRWD buy missing
+    res = parse_trading212([("x.csv", _csv26(*rows))])
+    pos = engine.open_positions(res.transactions)
+    assert pos.loc["US22788C1053", "quantity"] == pytest.approx(0.4)   # 0.1 x 4
+    assert any("CRWD" in w and "earlier period" in w for w in res.report.warnings)
+
+
+def test_split_half_without_its_pair_is_reported():
+    res = parse_trading212([("x.csv", _csv26(*ROWS_2026[:3], ROWS_2026[-1]))])
+    assert res.report.splits == []
+    assert res.report.corporate == {"Stock split open": 1}
+
+
+def test_old_and_new_format_files_together():
+    old = _csv('Market buy,2025-03-03 15:30:00,US67066G1040,NVDA,Nvidia,,old-1,1,100,USD,1.05,,,95.38,"EUR",,,0.14,"EUR"')
+    res = parse_trading212([("2025.csv", old), ("2026.csv", _csv26(*ROWS_2026))])
+    pos = engine.open_positions(res.transactions)
+    assert pos.loc["US67066G1040", "quantity"] == pytest.approx(2.5)
+
+
+# --- USD cash inside a euro account ----------------------------------------------------
+COLS_2026 = HEADER_2026.strip().split(",")
+
+
+def _row(**kw) -> str:
+    """A 2026-layout row from keyword arguments; keys use '_' for spaces etc. via ALIAS."""
+    alias = {"action": "Action", "time": "Time (UTC)", "isin": "ISIN", "ticker": "Ticker",
+             "id": "ID", "shares": "No. of shares", "price": "Price / share",
+             "price_cur": "Currency (Price / share)", "rate": "Exchange rate",
+             "total": "Gross Total", "total_cur": "Currency (Gross Total)",
+             "from_amt": "Currency conversion from amount",
+             "from_cur": "Currency (Currency conversion from amount)",
+             "to_amt": "Currency conversion to amount",
+             "to_cur": "Currency (Currency conversion to amount)",
+             "fx_fee": "Currency conversion fee", "fx_fee_cur": "Currency (Currency conversion fee)"}
+    vals = {alias[k]: str(v) for k, v in kw.items()}
+    return ",".join(vals.get(c, "") for c in COLS_2026)
+
+
+USD_ROWS = [
+    _row(action="Deposit", time="2026-08-01 10:00:00+00:00", id="d1", total="200.00", total_cur="EUR"),
+    # US stock paid in EUR: Trading 212's rate 1.16 USD per EUR (total incl. 0.15 FX fee)
+    _row(action="Market buy", time="2026-08-10 15:00:00+00:00", isin="US0000000001", ticker="XYZ",
+         id="b1", shares="1", price="116.00", price_cur="USD", rate="1.16", total="100.15",
+         total_cur="EUR", fx_fee="0.15", fx_fee_cur="EUR"),
+    # 10 EUR -> 11.58 USD, 0.02 USD fee (Gross Total = the fee)
+    _row(action="Currency conversion", time="2026-08-11 09:00:00+00:00", id="c1", total="-0.02",
+         total_cur="USD", from_amt="10.00", from_cur="EUR", to_amt="11.58", to_cur="USD",
+         fx_fee="-0.02", fx_fee_cur="USD"),
+    # sold for USD, which stays as USD cash
+    _row(action="Market sell", time="2026-08-12 15:00:00+00:00", isin="US0000000001", ticker="XYZ",
+         id="s1", shares="1", price="120.00", price_cur="USD", rate="1.00", total="120.00",
+         total_cur="USD"),
+    _row(action="Interest on cash", time="2026-08-13 01:00:00+00:00", id="i1", total="0.05",
+         total_cur="USD"),
+]
+
+
+def test_usd_amounts_converted_at_trading212_rate_from_the_file():
+    res = parse_trading212([("x.csv", _csv26(*USD_ROWS))])
+    df = res.transactions.set_index("action")
+    assert res.transactions["datetime"].dt.tz is None                  # '+00:00' dropped
+    assert df.loc["SELL", "net_amount"] == pytest.approx(round(120 / 1.16, 2))
+    fees = sorted(res.transactions.loc[res.transactions["action"] == "FEE", "net_amount"])
+    assert fees == pytest.approx([-0.02, 0.04])                        # conversion cost, interest
+    assert (res.transactions["action"] == "DEPOSIT").sum() == 1        # conversion isn't money in/out
+    assert res.report.converted == {"USD": 2} and res.report.warnings == []
+    assert res.cash == pytest.approx(200 - 100.15 + 103.45 - 0.02 + 0.04)
+
+
+FAR_USD_BUY = _row(action="Limit buy", time="2026-10-20 15:00:00+00:00", isin="US0000000002",
+                   ticker="ABC", id="b2", shares="0.5", price="100.00", price_cur="USD", rate="1.00",
+                   total="50.00", total_cur="USD")
+
+
+def test_usd_far_from_any_trade_uses_the_daily_rate():
+    days = pd.date_range("2026-01-01", "2026-12-31")
+    res = parse_trading212([("x.csv", _csv26(*USD_ROWS, FAR_USD_BUY))],
+                           fx_lookup=lambda cur, start: pd.Series(1.10, index=days))
+    buy = res.transactions[res.transactions["isin"] == "US0000000002"]["net_amount"].iloc[0]
+    assert buy == pytest.approx(round(50 / 1.10, 2))
+    assert res.report.fx_daily_used == {"USD": 1} and res.report.warnings == []
+
+
+def test_usd_far_from_any_trade_without_daily_rates_warns():
+    def offline(cur, start):
+        raise ConnectionError("no network")
+    res = parse_trading212([("x.csv", _csv26(*USD_ROWS, FAR_USD_BUY))], fx_lookup=offline)
+    buy = res.transactions[res.transactions["isin"] == "US0000000002"]["net_amount"].iloc[0]
+    assert buy == pytest.approx(round(50 / 1.16, 2))                   # nearest rate in the file
+    assert any("approximate" in w for w in res.report.warnings)
+
+
+def test_usd_without_any_rate_source_is_refused():
+    rows = [USD_ROWS[0], _row(action="Interest on cash", time="2026-08-13 01:00:00+00:00",
+                              id="i9", total="0.05", total_cur="USD")]
+    with pytest.raises(ParseError, match="exchange rate"):
+        parse_trading212([("x.csv", _csv26(*rows))])
+
+
+def test_missing_amount_column_names_both_variants():
+    with pytest.raises(ParseError, match="Total or Gross Total"):
+        parse_trading212([("x.csv", b"Action,Time (UTC),ISIN\nDeposit,2026-01-01 10:00:00,\n")])
+
+
 def test_rank_candidates_prefers_trading_currency_and_ticker():
     hits = [
         {"symbol": "VUSA.L", "exchange": "LSE", "type": "ETF", "name": ""},

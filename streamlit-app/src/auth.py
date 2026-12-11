@@ -7,6 +7,8 @@ The app has two modes, kept in ``st.session_state.mode``:
                 secrets under [app_auth]). Gets all the S3-backed pages.
     "generic"   Anyone's portfolio, from files they upload in the browser.
                 No password, and no access to the personal pages or S3.
+    "analysis"  Stock lookup and comparison from public Yahoo data.
+                No password, no user data, no S3.
 
 Until a mode is chosen (and, for personal, the password is accepted),
 require_mode() shows the selection screen and halts the script.
@@ -60,6 +62,11 @@ def _choose_generic() -> None:
     st.session_state.pop("show_password", None)
 
 
+def _choose_analysis() -> None:
+    st.session_state.mode = "analysis"
+    st.session_state.pop("show_password", None)
+
+
 def _password_form() -> None:
     """Password form for the personal portfolio. Sets mode on success."""
     stored = _stored_hash()
@@ -95,10 +102,10 @@ def _password_form() -> None:
 
 
 def require_mode() -> str:
-    """Return "personal" or "generic". Until one is chosen (and, for personal,
+    """Return "personal", "generic" or "analysis". Until one is chosen (and, for personal,
     unlocked), show the selection screen and halt. Fails closed."""
     mode = st.session_state.get("mode")
-    if mode == "generic":
+    if mode in ("generic", "analysis"):
         return mode
     if mode == "personal" and st.session_state.get("authenticated"):
         return mode
@@ -128,6 +135,13 @@ def _selection_screen() -> None:
         "📂 Generic portfolio",
         on_click=_choose_generic,
         help="Upload your own broker export. Nothing is stored.",
+        width="stretch",
+    )
+
+    st.button(
+        "🔎 Stock Analysis: Screening and Valuation",
+        on_click=_choose_analysis,
+        help="Look up a stock, or compare up to 6, on valuation, health, profitability and dividends.",
         width="stretch",
     )
 

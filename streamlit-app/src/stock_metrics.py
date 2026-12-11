@@ -635,7 +635,28 @@ def analyse(raw: dict) -> dict:
         "payments_per_year": payments_per_year(divs, pd.Timestamp.today()),
         "history": hist,
         "prices": prices,
+        # Inputs for valuations.py. Statement figures are in financial_currency.
+        "dividends": divs,
+        "price_scale": scale,
+        "fcf": _row(raw.get("cashflow"), "Free Cash Flow"),
+        "revenue": _row(raw.get("income"), "Total Revenue", "Operating Revenue"),
+        "shares": _num(info.get("sharesOutstanding")) or _latest(raw.get("balance"),
+                                                                 "Ordinary Shares Number", "Share Issued"),
+        "total_debt": _num(info.get("totalDebt")) if _num(info.get("totalDebt")) is not None
+        else _latest(raw.get("balance"), "Total Debt"),
+        "total_cash": _num(info.get("totalCash")) if _num(info.get("totalCash")) is not None
+        else _latest(raw.get("balance"), "Cash Cash Equivalents And Short Term Investments",
+                     "Cash And Cash Equivalents"),
     }
+
+
+def _latest(df: pd.DataFrame | None, *names: str) -> float | None:
+    """Newest non-empty value of a statement row, or None."""
+    s = _row(df, *names).dropna()
+    if s.empty:
+        return None
+    s.index = _naive(s.index)
+    return _num(s.sort_index().iloc[-1])
 
 
 def load(symbol: str) -> dict | None:

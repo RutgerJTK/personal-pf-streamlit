@@ -28,8 +28,11 @@ def _install_fake_yf(monkeypatch, histories: dict, currency="EUR"):
     monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=FakeTicker))
 
 
-def _bars(end: pd.Timestamp, closes: list[float], tz="Europe/Amsterdam") -> pd.DataFrame:
-    idx = pd.bdate_range(end=end, periods=len(closes), tz=tz)
+def _bars(end: pd.Timestamp, closes: list[float], tz="Europe/Amsterdam",
+          freq: str = "B") -> pd.DataFrame:
+    """Daily closes ending on ``end``: business days by default; freq="D" keeps
+    ``end`` itself even on a weekend (bdate_range would move it to Friday)."""
+    idx = pd.date_range(end=end, periods=len(closes), tz=tz, freq=freq)
     return pd.DataFrame({"Close": closes}, index=idx)
 
 
@@ -57,7 +60,7 @@ def test_flat_price_is_rejected_as_stale(monkeypatch):
 def test_fetch_quotes_falls_through_to_next_ticker(monkeypatch):
     _install_fake_yf(monkeypatch, {
         "DEAD.AS": _bars(TODAY - pd.Timedelta(days=30), [42.0, 42.48]),
-        "OK.DE": _bars(TODAY, [55.0, 55.88]),
+        "OK.DE": _bars(TODAY, [55.0, 55.88], freq="D"),   # traded today, also on weekends
     })
     q = market_data.fetch_quotes.__wrapped__({"GB00BLD4ZL17": ("DEAD.AS", "OK.DE")})
     assert q.loc["GB00BLD4ZL17", "ticker"] == "OK.DE"

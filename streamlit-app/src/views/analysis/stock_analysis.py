@@ -331,9 +331,13 @@ def _render_dcf(stocks: list[dict]) -> None:
     ok = [s for s in stocks if results[s["symbol"]].applicable]
     if not ok:
         return
-    pick = ok[0] if len(ok) == 1 else next(
-        s for s in ok if s["symbol"] == st.selectbox(
-            "Details for", [s["symbol"] for s in ok], key="dcf_pick"))
+    if len(ok) == 1:
+        pick = ok[0]
+    else:
+        # Ask once, then look the stock up (calling the widget inside a loop would
+        # create it again for every stock that doesn't match).
+        chosen = st.selectbox("Details for", [s["symbol"] for s in ok], key="dcf_pick")
+        pick = next(s for s in ok if s["symbol"] == chosen)
     v = results[pick["symbol"]]
     det = v.details
     ccy = det["statement_currency"] or pick["major_currency"]

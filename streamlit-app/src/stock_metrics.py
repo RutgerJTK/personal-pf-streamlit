@@ -24,6 +24,8 @@ from dataclasses import dataclass
 import pandas as pd
 import streamlit as st
 
+import red_flags as rf
+
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 MAX_COMPARE = 6
@@ -122,9 +124,10 @@ METRICS: list[Metric] = [
            "test than the normal payout ratio. Below ~70% is comfortable; above 100% means "
            "the dividend is funded with debt or savings.", None),
     Metric("dividend_safety", "Dividend safety", "Dividends", "score",
-           "Simple grade (A best, F worst) from five checks worth 0-2 points each: payout "
-           "ratio, FCF payout ratio, net debt / EBITDA, years of dividend growth and the "
-           "3-year profit trend. See the breakdown below the cards. It is a rule of thumb, "
+           "Simple grade (A best, F worst) from seven checks worth 0-2 points each: payout "
+           "ratio, FCF payout ratio, net debt / EBITDA, years of dividend growth, the "
+           "3-year profit trend, and two red-flag scores: Altman Z (distress risk) and "
+           "Piotroski F (financial strength). See the breakdown below the cards. It is a rule of thumb, "
            "not a prediction; payout ratios read too high for REITs, and debt ratios mean "
            "little for banks and insurers.", "higher", has_history=False),
     Metric("dividend_growth_years", "Years of dividend growth", "Dividends", "years",
@@ -475,11 +478,14 @@ def _band(value, good, ok, lower_is_better=True) -> int:
     return 2 if value >= good else 1 if value >= ok else 0
 
 
-def dividend_safety(current: dict, net_income: pd.Series | None = None) -> dict | None:
+def dividend_safety(current: dict, net_income: pd.Series | None = None,
+                    flags: dict | None = None) -> dict | None:
     """
-    Dividend safety score 0-100 and grade A-F from up to five checks, each worth
-    0-2 points. Checks without data are left out and the score is scaled over the
-    rest; fewer than 3 usable checks gives no score. None for non-payers.
+    Dividend safety score 0-100 and grade A-F from up to seven checks, each worth
+    0-2 points: five dividend checks plus the Altman Z and Piotroski F red-flag scores
+    from red_flags.red_flags() (``flags``). Checks without data are left out and the
+    score is scaled over the rest; fewer than 3 usable checks gives no score. None for
+    non-payers.
 
     Returns {"score", "grade", "checks": [{"check", "value", "points", "rule"}]}.
     """
@@ -513,6 +519,17 @@ def dividend_safety(current: dict, net_income: pd.Series | None = None) -> dict 
             add("Profit trend", f"{change:+.0%} ({ni.index[0].year}→{ni.index[-1].year})",
                 2 if change >= 0 else 1 if change >= -0.2 else 0,
                 "2 pts if not lower, 1 pt if down < 20%")
+    a = (flags or {}).get("altman")
+    if a is not None:
+        add(f"Altman Z-score ({a['model']})", f"{a['score']:.2f} ({a['zone']})",
+            2 if a["zone"] == "safe" else 1 if a["zone"] == "grey" else 0,
+            f"Distress risk: 2 pts ≥ {a['safe']}, 1 pt ≥ {a['distress']}")
+    p = (flags or {}).get("piotroski")
+    if p is not None:
+        f9 = rf.piotroski_9(p)
+        add("Piotroski F-score", f"{p['score']} of {p['max']}",
+            2 if f9 >= rf.PIOTROSKI_STRONG else 1 if f9 > rf.PIOTROSKI_WEAK else 0,
+            f"Financial strength: 2 pts ≥ {rf.PIOTROSKI_STRONG}/9, 1 pt ≥ {rf.PIOTROSKI_WEAK + 1}/9")
     if len(checks) < 3:
         return {"score": None, "grade": None, "checks": checks}
     score = 100 * sum(c["points"] for c in checks) / (2 * len(checks))
@@ -610,7 +627,10 @@ def analyse(raw: dict) -> dict:
                            raw.get("prices"), divs, price_in_statement_ccy=same_ccy, scale=scale)
     current = current_metrics(info, hist, divs)
     net_income = _row(raw.get("income"), "Net Income Common Stockholders", "Net Income")
-    safety = dividend_safety(current, net_income)
+    mcap = current.get("market_cap") if same_ccy else None   # statement currency, major units
+    flags = rf.red_flags(raw.get("income"), raw.get("balance"), raw.get("cashflow"), mcap,
+                         info.get("sector"))
+    safety = dividend_safety(current, net_income, flags)
     current["dividend_safety"] = safety["score"] if safety else None
     prices = raw.get("prices")
     last = float(prices.iloc[-1]) if prices is not None and len(prices) else None
@@ -631,6 +651,7 @@ def analyse(raw: dict) -> dict:
         "summary": info.get("longBusinessSummary"),
         "current": current,
         "safety": safety,                                 # dividend_safety() breakdown
+        "red_flags": flags,                               # red_flags.red_flags() scores
         "dividend_months": dividend_months(divs),         # share of years per month
         "payments_per_year": payments_per_year(divs, pd.Timestamp.today()),
         "history": hist,
@@ -645,6 +666,19 @@ def analyse(raw: dict) -> dict:
         "current_assets": _latest(raw.get("balance"), "Current Assets"),
         "total_liabilities": _latest(raw.get("balance"), "Total Liabilities Net Minority Interest",
                                      "Total Liabilities"),
+        # Yearly series for owner earnings (Buffett) and ROIC (Munger).
+        "ebit": _row(raw.get("income"), "EBIT", "Operating Income"),
+        "pretax_income": _row(raw.get("income"), "Pretax Income"),
+        "tax_provision": _row(raw.get("income"), "Tax Provision"),
+        "tax_rate": _row(raw.get("income"), "Tax Rate For Calcs"),
+        "depreciation": _row(raw.get("cashflow"), "Depreciation And Amortization",
+                             "Depreciation Amortization Depletion"),
+        "capex": _row(raw.get("cashflow"), "Capital Expenditure"),          # negative
+        "wc_change": _row(raw.get("cashflow"), "Change In Working Capital"),  # cash-flow sign
+        "equity_history": _row(raw.get("balance"), "Stockholders Equity", "Common Stock Equity"),
+        "debt_history": _row(raw.get("balance"), "Total Debt"),
+        "cash_history": _row(raw.get("balance"), "Cash Cash Equivalents And Short Term Investments",
+                             "Cash And Cash Equivalents"),
         "shares": _num(info.get("sharesOutstanding")) or _latest(raw.get("balance"),
                                                                  "Ordinary Shares Number", "Share Issued"),
         "total_debt": _num(info.get("totalDebt")) if _num(info.get("totalDebt")) is not None

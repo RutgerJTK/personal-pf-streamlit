@@ -11,9 +11,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import red_flags as rf
 import stock_metrics as sm
 import valuations as va
-from views.analysis import discount_cash_flow, graham_strategy, lynch_strategy, weiss_strategy
+from views.analysis import (buffett_strategy, discount_cash_flow, graham_strategy, lynch_strategy,
+                            munger_strategy, templeton_strategy, weiss_strategy)
 from views.analysis.ui_helpers import layout, style_tags
 
 COLORS = ["#2a78d6", "#eb6834", "#2ca25f", "#8e5bd0", "#d4a017", "#e0457b"]
@@ -26,7 +28,47 @@ def _metric_help_md(metrics: list[sm.Metric]) -> str:
     return "\n\n".join(f"**{m.label}**: {m.help}" for m in metrics)
 
 
+def _flag_text(row: dict) -> str:
+    return ("🚩 " if row["flag"] else "✅ " if row["flag"] is False else "") + row["value"]
+
+
+def _red_flags_card(stocks: list[dict]) -> None:
+    """Altman Z, Piotroski F and Beneish M for stocks without a dividend safety grade
+    (non-payers), where the red flags would otherwise not show up."""
+    if not stocks:
+        return
+    st.markdown("**Red flags**", help=(
+        "Accounting warning signs in the spirit of Steve Eisman, from the last two annual "
+        "statements. For dividend payers they are part of the dividend safety grade; these "
+        "stocks have no grade, so they are shown here. Altman Z: risk of financial distress. "
+        "Piotroski F: is the business getting financially stronger (9 tests)? Beneish M: "
+        "statistical sign of earnings manipulation; a hint to dig deeper, not proof."))
+    if len(stocks) == 1:
+        rows = rf.summary(stocks[0].get("red_flags"))
+        with st.container(border=True):
+            st.caption(f"{stocks[0]['symbol']} pays no dividend, so it has no dividend safety grade.")
+            cols = st.columns(len(rows))
+            for c, row in zip(cols, rows):
+                c.metric(row["check"], _flag_text(row), help=row["rule"])
+        return
+    rows = {s["symbol"]: rf.summary(s.get("red_flags")) for s in stocks}
+    first = rows[stocks[0]["symbol"]]
+    table = pd.DataFrame({sym: [_flag_text(r) for r in rs] for sym, rs in rows.items()},
+                         index=[r["check"] for r in first])
+    table.insert(0, "Rule", [r["rule"] for r in first])
+    st.dataframe(table, width="stretch")
+    st.caption("These stocks pay no dividend, so they have no dividend safety grade. 🚩 is a "
+               "red flag, ✅ is fine.")
+
+
 def _dividend_details(stocks: list[dict]) -> None:
+    """Payment months and the dividend safety breakdown, then the red flags for
+    stocks without a dividend (and so without a safety grade)."""
+    _dividend_tables(stocks)
+    _red_flags_card([s for s in stocks if not s["safety"]])
+
+
+def _dividend_tables(stocks: list[dict]) -> None:
     """Payment months and the dividend safety breakdown, one column per stock."""
     payers = [s for s in stocks if s["dividend_months"]]
     if not payers:
@@ -61,13 +103,19 @@ def _dividend_details(stocks: list[dict]) -> None:
     for s in rated:
         for c in s["safety"]["checks"]:
             table.loc[c["check"], s["symbol"]] = f"{c['value']}  ·  {c['points']}/2"
+    beneish = {s["symbol"]: rf.summary(s.get("red_flags"))[-1] for s in rated}
+    table.loc["Beneish M-score (info)"] = [_flag_text(beneish[s["symbol"]]) for s in rated]
+    rules["Beneish M-score (info)"] = (f"Earnings manipulation risk above {rf.BENEISH_THRESHOLD}; "
+                                       "not counted in the grade")
     table.loc["Grade (score)"] = [
         f"{s['safety']['grade']} ({s['safety']['score']:.0f})" if s["safety"]["score"] is not None
         else "– (too little data)" for s in rated]
     table.insert(0, "Rule", [rules.get(n, "A ≥ 80, B ≥ 65, C ≥ 50, D ≥ 35, else F") for n in table.index])
     st.dataframe(table.fillna("–"), width="stretch")
     st.caption("Each check gives 0-2 points; the score is the share of points earned. Checks "
-               "without data are left out. Payout and debt figures are from the latest fiscal year.")
+               "without data are left out. Payout and debt figures are from the latest fiscal year. "
+               "Altman Z, Piotroski F and Beneish M are red-flag scores in the spirit of Steve "
+               "Eisman; Altman Z is skipped for banks and insurers.")
 
 
 st.title("🔎 Stock Analysis")
@@ -248,7 +296,9 @@ for tab, group in zip(st.tabs(sm.GROUPS), sm.GROUPS):
 # valuations/<method>.py and its tab in views/analysis/<method>.py; TABS links the two.
 
 TABS = {"dcf": discount_cash_flow.render, "weiss": weiss_strategy.render,
-        "graham": graham_strategy.render, "lynch": lynch_strategy.render}
+        "graham": graham_strategy.render, "lynch": lynch_strategy.render,
+        "buffett": buffett_strategy.render, "munger": munger_strategy.render,
+        "templeton": templeton_strategy.render}
 
 st.subheader("Valuations")
 st.caption("Estimates of what a share is worth by different methods. Each rests on assumptions; "

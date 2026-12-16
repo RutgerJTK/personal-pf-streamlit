@@ -16,15 +16,17 @@ Units follow stock_metrics: fractions for percentages (0.09 = 9%). Prices are
 in the stock's quoted currency (pence for GBp), so a fair value can be compared
 directly with ``stock["price"]``.
 """
-from valuations import dcf, graham, lynch, weiss
+from valuations import buffett, dcf, graham, lynch, munger, templeton, weiss
 from valuations.base import (DIVIDEND, DIVIDEND_GROWTH, FAIR, GROWTH, NA, OVERVALUED, STYLE_ICON,
                              STYLES, UNDERVALUED, Method, Valuation)
 
 # Ordered from dividend to growth investing (Method.best_for); ties keep this order.
-METHODS: list[Method] = sorted([weiss.METHOD, graham.METHOD, dcf.METHOD, lynch.METHOD],
+METHODS: list[Method] = sorted([weiss.METHOD, graham.METHOD, templeton.METHOD, buffett.METHOD,
+                                dcf.METHOD, munger.METHOD, lynch.METHOD],
                                key=lambda m: m.style_position)
 METHOD_BY_KEY = {m.key: m for m in METHODS}
 
-__all__ = ["METHODS", "METHOD_BY_KEY", "Method", "Valuation", "dcf", "graham", "lynch", "weiss",
+__all__ = ["METHODS", "METHOD_BY_KEY", "Method", "Valuation", "buffett", "dcf", "graham", "lynch",
+           "munger", "templeton", "weiss",
            "UNDERVALUED", "FAIR", "OVERVALUED", "NA", "DIVIDEND", "DIVIDEND_GROWTH", "GROWTH",
            "STYLES", "STYLE_ICON"]

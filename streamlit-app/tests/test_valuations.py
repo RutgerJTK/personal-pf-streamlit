@@ -1,6 +1,6 @@
 """
-Tests for the valuations package: DCF, Geraldine Weiss dividend-yield bands, Graham and
-Lynch, on made-up data shaped like stock_metrics.analyse() output.
+Tests for the valuations package: DCF, Geraldine Weiss dividend-yield bands, Graham, Lynch,
+Buffett, Munger and Templeton, on made-up data shaped like stock_metrics.analyse() output.
 
 Run from the repo root:  pytest streamlit-app/tests
 """
@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import valuations as va  # noqa: E402
-from valuations import dcf, graham, lynch, weiss  # noqa: E402
+from valuations import buffett, dcf, graham, lynch, munger, templeton, weiss  # noqa: E402
 
 TODAY = pd.Timestamp("2026-06-30")
 
@@ -158,7 +158,8 @@ def test_weiss_quality_checks():
 
 
 def test_methods_registry():
-    assert [m.key for m in va.METHODS] == ["weiss", "graham", "dcf", "lynch"]
+    assert [m.key for m in va.METHODS] == ["weiss", "graham", "templeton", "buffett", "dcf",
+                                         "munger", "lynch"]
     assert all(callable(m.compute) for m in va.METHODS)
 
 
@@ -250,3 +251,111 @@ def test_methods_ordered_from_dividend_to_growth():
     positions = [m.style_position for m in va.METHODS]
     assert positions == sorted(positions)
     assert all(m.best_for and set(m.best_for) <= set(va.STYLES) for m in va.METHODS)
+
+
+# --- Buffett --------------------------------------------------------------------
+
+def _buffett_stock(**kw):
+    base = dict(net_income=_annual([100.0, 100.0, 100.0]), depreciation=_annual([20.0, 20.0, 20.0]),
+                capex=_annual([-30.0, -30.0, -30.0]), wc_change=_annual([-10.0, -10.0, -10.0]))
+    base.update(kw)
+    return _stock(**base)
+
+
+def test_owner_earnings_formula():
+    t = buffett.owner_earnings(_buffett_stock())
+    assert list(t["owner_earnings"]) == [pytest.approx(80.0)] * 3      # 100 + 20 - 30 - 10
+    half = buffett.owner_earnings(_buffett_stock(), maintenance_share=0.5)
+    assert half["owner_earnings"].iloc[-1] == pytest.approx(95.0)
+
+
+def test_buffett_value_matches_dcf_engine():
+    v = buffett.compute(_buffett_stock(), discount_rate=0.10, growth=0.0, terminal_growth=0.0)
+    # 80 a year forever at 10% = 800, / 10 shares = 80 per share
+    assert v.fair_value == pytest.approx(80.0)
+    assert v.details["oe_yield"] == pytest.approx(0.08)      # 80 / (100 x 10)
+    assert v.verdict == va.OVERVALUED                         # price 100 > 80
+
+
+def test_buffett_not_for_banks_and_needs_positive_owner_earnings():
+    bank = buffett.compute(_buffett_stock(sector="Financial Services"))
+    assert not bank.applicable and "banks" in bank.reason
+    assert all(c["passed"] is None for c in bank.checks)
+    heavy = buffett.compute(_buffett_stock(capex=_annual([-200.0, -200.0, -200.0])))
+    assert not heavy.applicable and "negative" in heavy.reason
+
+
+# --- Munger ---------------------------------------------------------------------
+
+def _munger_stock(**kw):
+    base = dict(ebit=_annual([100.0, 100.0, 100.0]), tax_rate=_annual([0.2, 0.2, 0.2]),
+                equity_history=_annual([300.0, 300.0, 300.0]),
+                debt_history=_annual([150.0, 150.0, 150.0]), cash_history=_annual([50.0, 50.0, 50.0]))
+    base.update(kw)
+    return _stock(**base)
+
+
+def test_roic_table():
+    t = munger.roic_table(_munger_stock())
+    assert t["nopat"].iloc[-1] == pytest.approx(80.0)
+    assert t["invested_capital"].iloc[-1] == pytest.approx(400.0)
+    assert t["roic"].iloc[-1] == pytest.approx(0.20)
+
+
+def test_roic_tax_falls_back_to_provision_then_default():
+    s = _munger_stock(tax_rate=None, pretax_income=_annual([100.0] * 3),
+                      tax_provision=_annual([30.0] * 3))
+    assert munger.roic_table(s)["tax_rate"].iloc[-1] == pytest.approx(0.30)
+    s = _munger_stock(tax_rate=None)
+    assert munger.roic_table(s)["tax_rate"].iloc[-1] == pytest.approx(munger.MUNGER_DEFAULT_TAX)
+
+
+def test_value_driver_without_growth_is_perpetuity():
+    per_share, flows, _ = munger.value_driver_per_share(80.0, 0.2, 0.0, 0.10, 0.0, 10, 5, 0.0, 1.0)
+    assert per_share == pytest.approx(800.0)
+    assert flows == [pytest.approx(80.0)] * 10
+
+
+def test_value_driver_higher_roic_is_worth_more():
+    low, _, _ = munger.value_driver_per_share(80.0, 0.10, 0.06, 0.09, 0.025, 10, 5, 0.0, 1.0)
+    high, _, _ = munger.value_driver_per_share(80.0, 0.30, 0.06, 0.09, 0.025, 10, 5, 0.0, 1.0)
+    assert high > low
+
+
+def test_munger_compute_and_checks():
+    v = munger.compute(_munger_stock(), discount_rate=0.09, growth=0.0, terminal_growth=0.0)
+    # NOPAT 80 forever at 9%, no net cash, 10 shares
+    assert v.fair_value == pytest.approx(80 / 0.09 / 10)
+    checks = {c["check"]: c["passed"] for c in v.checks}
+    assert checks["ROIC above cost of capital"] and checks["Average ROIC (last 3 yrs)"]
+    assert not munger.compute(_munger_stock(sector="Financial Services")).applicable
+
+
+# --- Templeton ------------------------------------------------------------------
+
+def _templeton_stock(**kw):
+    idx = pd.bdate_range("2021-01-01", "2026-06-30")
+    base = dict(prices=pd.Series(100.0, index=idx), eps_history=_annual([5.0, 5.0, 5.0, 5.0, 5.0]),
+                current={"pe_trailing": 20.0, "pe_forward": 16.0})
+    base.update(kw)
+    return _stock(**base)
+
+
+def test_daily_pe_uses_published_eps():
+    pe = templeton.daily_pe(_templeton_stock(), today=TODAY)
+    assert pe.median() == pytest.approx(20.0)
+    assert pe.index[0] >= TODAY - pd.DateOffset(years=5)
+
+
+def test_templeton_fair_value_from_forward_eps_and_usual_pe():
+    v = templeton.compute(_templeton_stock(), today=TODAY)
+    # forward EPS 100 / 16 = 6.25, x usual P/E 20 = 125; price 100 is 20% below -> undervalued
+    assert v.fair_value == pytest.approx(125.0)
+    assert v.verdict == va.UNDERVALUED
+    checks = {c["check"]: c["passed"] for c in v.checks}
+    assert checks["Forward P/E vs usual"] and checks["Earnings expected to grow"]
+
+
+def test_templeton_needs_earnings_history():
+    v = templeton.compute(_templeton_stock(eps_history=None, history=None), today=TODAY)
+    assert not v.applicable and "history" in v.reason

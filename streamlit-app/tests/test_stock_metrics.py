@@ -193,3 +193,11 @@ def test_dividend_safety():
     assert sm.dividend_safety({"dividend_per_share": 0.0}) is None
     thin = sm.dividend_safety({"dividend_per_share": 1.0, "payout_ratio": 0.5})
     assert thin["score"] is None
+
+
+def test_eps_history_from_net_income_and_shares():
+    cols = [pd.Timestamp("2023-12-31"), pd.Timestamp("2024-12-31")]
+    income = pd.DataFrame({cols[0]: [100.0, 50.0], cols[1]: [120.0, 40.0]},
+                          index=["Net Income", "Diluted Average Shares"])
+    eps = sm._eps_history(income)
+    assert list(eps.values) == [pytest.approx(2.0), pytest.approx(3.0)]

@@ -1,10 +1,11 @@
 """
 Small display helpers shared by the Stock Analysis page and its valuation tabs.
 """
+import pandas as pd
 import plotly.graph_objects as go
 
 import stock_metrics as sm
-from valuations import FAIR, NA, OVERVALUED, UNDERVALUED, Valuation
+from valuations import FAIR, NA, OVERVALUED, STYLE_ICON, UNDERVALUED, Valuation
 
 VERDICT_ICON = {UNDERVALUED: "🟢", FAIR: "🟡", OVERVALUED: "🔴", NA: "⚪"}
 
@@ -26,3 +27,22 @@ def fmt_price(value, stock: dict) -> str:
 
 def verdict_label(v: Valuation) -> str:
     return f"{VERDICT_ICON[v.verdict]} {v.verdict}"
+
+
+def style_tags(method) -> str:
+    """'Best for: 💰 Dividend · 🌱 Dividend growth' for a valuation Method."""
+    if not method.best_for:
+        return ""
+    return "Best for: " + " · ".join(f"{STYLE_ICON[s]} {s}" for s in method.best_for)
+
+
+def checks_table(stocks: list[dict], results: dict[str, Valuation]) -> pd.DataFrame:
+    """Pass/fail checks of a Valuation (``.checks``) as a table: one row per check, a
+    Rule column, and one column per stock with ✅ / ❌ before the value."""
+    first = results[stocks[0]["symbol"]].checks
+    table = pd.DataFrame({s["symbol"]: [
+        ("✅ " if c["passed"] else "❌ " if c["passed"] is False else "") + c["value"]
+        for c in results[s["symbol"]].checks] for s in stocks},
+        index=[c["check"] for c in first])
+    table.insert(0, "Rule", [c["rule"] for c in first])
+    return table

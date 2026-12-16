@@ -13,8 +13,8 @@ import streamlit as st
 
 import stock_metrics as sm
 import valuations as va
-from views.analysis import discount_cash_flow, weiss_strategy
-from views.analysis.ui_helpers import layout
+from views.analysis import discount_cash_flow, graham_strategy, lynch_strategy, weiss_strategy
+from views.analysis.ui_helpers import layout, style_tags
 
 COLORS = ["#2a78d6", "#eb6834", "#2ca25f", "#8e5bd0", "#d4a017", "#e0457b"]
 SUGGESTIONS = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "KO", "JNJ", "PG", "O",
@@ -247,14 +247,25 @@ for tab, group in zip(st.tabs(sm.GROUPS), sm.GROUPS):
 # One tab per method in valuations.METHODS. Each method has its calculation in
 # valuations/<method>.py and its tab in views/analysis/<method>.py; TABS links the two.
 
-TABS = {"dcf": discount_cash_flow.render, "weiss": weiss_strategy.render}
+TABS = {"dcf": discount_cash_flow.render, "weiss": weiss_strategy.render,
+        "graham": graham_strategy.render, "lynch": lynch_strategy.render}
 
 st.subheader("Valuations")
 st.caption("Estimates of what a share is worth by different methods. Each rests on assumptions; "
-           "use them as a starting point for your own research, not as a price target.")
+           "use them as a starting point for your own research, not as a price target. "
+           "The tabs run from dividend investing (left) to growth investing (right).")
+with st.expander("Which method fits my investing style?"):
+    st.table(pd.DataFrame(
+        {m.label: {**{f"{va.STYLE_ICON[st_]} {st_}": "✓" if st_ in m.best_for else ""
+                      for st_ in va.STYLES}, "Why": m.why_style} for m in va.METHODS}).T)
+    st.caption("💰 Dividend: income now from mature, high-yield payers. 🌱 Dividend growth: "
+               "quality companies that raise their dividend every year. 🚀 Growth: companies "
+               "reinvesting most of their profit, valued on future earnings.")
 for tab, method in zip(st.tabs([m.label for m in va.METHODS]), va.METHODS):
     with tab:
         st.caption(method.summary + (f" Method of {method.investor}." if method.investor else ""))
+        if method.best_for:
+            st.caption(style_tags(method))
         TABS[method.key](stocks, color)
         with st.expander("How does this work?"):
             st.markdown(method.explanation)

@@ -1,6 +1,6 @@
 """
-Tests for the valuations package: DCF and Geraldine Weiss dividend-yield bands, on made-up
-data shaped like stock_metrics.analyse() output.
+Tests for the valuations package: DCF, Geraldine Weiss dividend-yield bands, Graham and
+Lynch, on made-up data shaped like stock_metrics.analyse() output.
 
 Run from the repo root:  pytest streamlit-app/tests
 """
@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import valuations as va  # noqa: E402
-from valuations import dcf, weiss  # noqa: E402
+from valuations import dcf, graham, lynch, weiss  # noqa: E402
 
 TODAY = pd.Timestamp("2026-06-30")
 
@@ -158,5 +158,95 @@ def test_weiss_quality_checks():
 
 
 def test_methods_registry():
-    assert [m.key for m in va.METHODS] == ["dcf", "weiss"]
+    assert [m.key for m in va.METHODS] == ["weiss", "graham", "dcf", "lynch"]
     assert all(callable(m.compute) for m in va.METHODS)
+
+
+# --- Graham ---------------------------------------------------------------------
+
+
+def test_graham_number_formula():
+    # sqrt(22.5 * 4 * 25) = sqrt(2250)
+    assert graham.graham_number(4.0, 25.0) == pytest.approx(2250 ** 0.5)
+    assert graham.graham_number(-1.0, 25.0) is None
+
+
+def test_graham_uses_price_pe_and_pb():
+    # price 100, P/E 20 -> EPS 5; P/B 2 -> book 50; sqrt(22.5*5*50) = 75
+    v = graham.compute(_stock(current={"pe_trailing": 20.0, "pb": 2.0}), today=TODAY)
+    assert v.applicable
+    assert v.fair_value == pytest.approx(75.0)
+    assert v.verdict == va.OVERVALUED
+    cheap = graham.compute(_stock(current={"pe_trailing": 10.0, "pb": 1.0}), today=TODAY)
+    assert cheap.verdict == va.UNDERVALUED     # sqrt(22.5*10*100) = 150 > 100
+
+
+def test_graham_not_applicable_without_earnings():
+    v = graham.compute(_stock(current={"pe_trailing": None, "pb": 2.0}), today=TODAY)
+    assert not v.applicable and "earnings" in v.reason
+
+
+def test_graham_net_net():
+    s = _stock(current_assets=1500.0, total_liabilities=300.0, shares=10.0, price=70.0)
+    nn = graham.net_net(s)
+    assert nn["ncav"] == pytest.approx(120.0)
+    assert nn["buy_below"] == pytest.approx(80.0)
+    assert nn["passed"]
+    assert graham.net_net(_stock(current_assets=100.0, total_liabilities=300.0))["passed"] is False
+    assert graham.net_net(_stock(current_assets=1500.0, total_liabilities=300.0,
+                                 same_currency=False)) is None
+
+
+def test_graham_checks():
+    divs = pd.Series(1.0, index=pd.date_range("2000-03-01", "2025-12-01", freq="YS-MAR"))
+    s = _stock(current={"pe_trailing": 12.0, "pb": 1.4, "current_ratio": 2.5},
+               net_income=_annual([10, 12, 11, 14]), eps_history=_annual([1.0, 1.2, 1.1, 1.4]),
+               dividends=divs)
+    checks = {c["check"]: c["passed"] for c in graham.compute(s, today=TODAY).checks}
+    assert all(checks.values()), checks
+    s["net_income"] = _annual([10, -2, 11, 14])
+    checks = {c["check"]: c["passed"] for c in graham.compute(s, today=TODAY).checks}
+    assert checks["Earnings stability"] is False
+
+
+# --- Lynch ----------------------------------------------------------------------
+
+def test_lynch_ratio_and_fair_value():
+    # growth 20% + yield 2% = fair P/E 22; P/E 11 -> ratio 2 -> undervalued
+    v = lynch.compute(_stock(current={"pe_trailing": 11.0, "dividend_yield": 0.02}), growth=0.20)
+    assert v.details["ratio"] == pytest.approx(2.0)
+    assert v.fair_value == pytest.approx(200.0)
+    assert v.verdict == va.UNDERVALUED
+    assert v.details["category"] == "Fast grower"
+    fair = lynch.compute(_stock(current={"pe_trailing": 15.0}), growth=0.20)
+    assert fair.verdict == va.FAIR
+    expensive = lynch.compute(_stock(current={"pe_trailing": 40.0}), growth=0.20)
+    assert expensive.verdict == va.OVERVALUED
+
+
+def test_lynch_auto_growth_from_eps_history_and_cap():
+    s = _stock(current={"pe_trailing": 20.0}, eps_history=_annual([1.0, 1.1, 1.21, 1.331]))
+    g, source = lynch.lynch_auto_growth(s)
+    assert g == pytest.approx(0.10, abs=0.002)
+    assert "historical" in source
+    s["eps_history"] = _annual([1.0, 2.0, 4.0, 8.0])
+    assert lynch.lynch_auto_growth(s)[0] == lynch.LYNCH_GROWTH_CAP[1]
+
+
+def test_lynch_falls_back_to_forward_estimate():
+    s = _stock(current={"pe_trailing": 22.0, "pe_forward": 20.0})
+    g, source = lynch.lynch_auto_growth(s)
+    assert g == pytest.approx(0.10)
+    assert "analyst" in source
+
+
+def test_lynch_needs_positive_pe():
+    assert not lynch.compute(_stock(current={"pe_trailing": None}), growth=0.1).applicable
+
+
+# --- Investing styles -----------------------------------------------------------
+
+def test_methods_ordered_from_dividend_to_growth():
+    positions = [m.style_position for m in va.METHODS]
+    assert positions == sorted(positions)
+    assert all(m.best_for and set(m.best_for) <= set(va.STYLES) for m in va.METHODS)

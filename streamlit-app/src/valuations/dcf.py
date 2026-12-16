@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 
 from stock_metrics import _num
-from valuations.base import (FAIR, NA, OVERVALUED, UNDERVALUED, Method, Valuation, cagr,
-                             clean_series)
+from valuations.base import (DIVIDEND_GROWTH, FAIR, GROWTH, NA, OVERVALUED, UNDERVALUED, Method,
+                             Valuation, cagr, clean_series)
 
 DCF_DEFAULTS = dict(discount_rate=0.09, terminal_growth=0.025, years=10, high_growth_years=5)
 DCF_GROWTH_CAP = (0.0, 0.15)
@@ -153,4 +153,6 @@ METHOD = Method(
     "table. Yahoo only provides about 4 years of annual statements, so the historical "
     "growth is short-term. Not meaningful for banks and insurers.",
     compute,
+    best_for=(DIVIDEND_GROWTH, GROWTH),
+    why_style="Any company with steady positive free cash flow; growth drives most of the value.",
 )

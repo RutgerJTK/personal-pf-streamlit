@@ -15,6 +15,12 @@ from stock_metrics import _naive
 
 UNDERVALUED, FAIR, OVERVALUED, NA = "Undervalued", "Fair value", "Overvalued", "Not applicable"
 
+# Investing styles, from income to growth. Each method lists the styles it suits in
+# ``Method.best_for``; the page orders the tabs along this range and shows the tags.
+DIVIDEND, DIVIDEND_GROWTH, GROWTH = "Dividend", "Dividend growth", "Growth"
+STYLES = (DIVIDEND, DIVIDEND_GROWTH, GROWTH)
+STYLE_ICON = {DIVIDEND: "💰", DIVIDEND_GROWTH: "🌱", GROWTH: "🚀"}
+
 
 @dataclass
 class Valuation:
@@ -45,6 +51,15 @@ class Method:
     summary: str            # one line, shown at the top of the tab
     explanation: str        # markdown, shown in "How does this work?"
     compute: Callable[..., Valuation]
+    best_for: tuple[str, ...] = ()   # styles from STYLES this method suits
+    why_style: str = ""      # one line: why it suits those styles
+
+    @property
+    def style_position(self) -> float:
+        """Average place on the Dividend (0) .. Growth (2) range, for ordering tabs."""
+        if not self.best_for:
+            return 1.0
+        return sum(STYLES.index(s) for s in self.best_for) / len(self.best_for)
 
 
 def clean_series(s: pd.Series | None) -> pd.Series:

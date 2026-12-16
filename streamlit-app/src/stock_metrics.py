@@ -640,6 +640,11 @@ def analyse(raw: dict) -> dict:
         "price_scale": scale,
         "fcf": _row(raw.get("cashflow"), "Free Cash Flow"),
         "revenue": _row(raw.get("income"), "Total Revenue", "Operating Revenue"),
+        "net_income": net_income,
+        "eps_history": _eps_history(raw.get("income")),
+        "current_assets": _latest(raw.get("balance"), "Current Assets"),
+        "total_liabilities": _latest(raw.get("balance"), "Total Liabilities Net Minority Interest",
+                                     "Total Liabilities"),
         "shares": _num(info.get("sharesOutstanding")) or _latest(raw.get("balance"),
                                                                  "Ordinary Shares Number", "Share Issued"),
         "total_debt": _num(info.get("totalDebt")) if _num(info.get("totalDebt")) is not None
@@ -658,6 +663,15 @@ def _latest(df: pd.DataFrame | None, *names: str) -> float | None:
     s.index = _naive(s.index)
     return _num(s.sort_index().iloc[-1])
 
+def _eps_history(income: pd.DataFrame | None) -> pd.Series:
+    """Yearly earnings per share in the statement currency: net income / diluted
+    average shares (Yahoo's own EPS row is often empty), the EPS row as fallback."""
+    net = _row(income, "Net Income Common Stockholders", "Net Income")
+    shares = _row(income, "Diluted Average Shares", "Basic Average Shares")
+    eps = (net / shares.where(shares > 0)).dropna() if not shares.empty else pd.Series(dtype=float)
+    if len(eps) < 2:
+        eps = _row(income, "Diluted EPS", "Basic EPS").dropna()
+    return eps.sort_index()
 
 def load(symbol: str) -> dict | None:
     """fetch_stock() + analyse(); None when the ticker has no data."""

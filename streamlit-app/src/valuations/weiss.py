@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 
 from stock_metrics import dividend_growth_years
-from valuations.base import FAIR, OVERVALUED, UNDERVALUED, Method, Valuation, clean_series
+from valuations.base import (DIVIDEND, FAIR, OVERVALUED, UNDERVALUED, Method, Valuation,
+                             clean_series)
 
 WEISS_DEFAULTS = dict(lookback_years=10, low_pct=0.05, high_pct=0.95, near=0.10)
 WEISS_MIN_YEARS = 3          # of positive yields needed for meaningful bands
@@ -179,4 +180,6 @@ METHOD = Method(
     "with a falling business is a value trap, not a bargain; special dividends and "
     "currency changes can distort the yearly totals.",
     compute,
+    best_for=(DIVIDEND,),
+    why_style="Only works for long-time dividend payers; the dividend is the whole valuation.",
 )

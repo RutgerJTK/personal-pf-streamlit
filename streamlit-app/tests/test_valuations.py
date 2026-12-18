@@ -359,3 +359,20 @@ def test_templeton_fair_value_from_forward_eps_and_usual_pe():
 def test_templeton_needs_earnings_history():
     v = templeton.compute(_templeton_stock(eps_history=None, history=None), today=TODAY)
     assert not v.applicable and "history" in v.reason
+
+
+
+# --- Overview -------------------------------------------------------------------
+
+def test_short_names_for_overview_columns():
+    names = [va.short_name(m) for m in va.METHODS]
+    assert names == ["Weiss", "Graham", "Templeton", "Buffett", "DCF", "Munger", "Lynch"]
+
+
+def test_compute_all_and_tally():
+    results = va.compute_all(_stock(current={"pe_trailing": 10.0, "pb": 1.0}))
+    assert set(results) == {m.key for m in va.METHODS}
+    under, given = va.tally(results)
+    assert given == sum(v.verdict != va.NA for v in results.values())
+    assert under == sum(v.verdict == va.UNDERVALUED for v in results.values())
+    assert results["graham"].verdict == va.UNDERVALUED

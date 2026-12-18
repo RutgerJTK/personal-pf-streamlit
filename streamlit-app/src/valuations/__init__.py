@@ -26,7 +26,26 @@ METHODS: list[Method] = sorted([weiss.METHOD, graham.METHOD, templeton.METHOD, b
                                key=lambda m: m.style_position)
 METHOD_BY_KEY = {m.key: m for m in METHODS}
 
-__all__ = ["METHODS", "METHOD_BY_KEY", "Method", "Valuation", "buffett", "dcf", "graham", "lynch",
+
+def short_name(method: Method) -> str:
+    """Column header for a method: the investor's surname, else the label's initials
+    (Discounted cash flow -> DCF)."""
+    if method.investor:
+        return method.investor.split()[-1]
+    return "".join(w[0] for w in method.label.split()).upper()
+
+
+def compute_all(stock: dict) -> dict[str, Valuation]:
+    """Every method with its default settings, keyed by Method.key."""
+    return {m.key: m.compute(stock) for m in METHODS}
+
+
+def tally(results: dict[str, Valuation]) -> tuple[int, int]:
+    """(methods saying undervalued, methods that gave a verdict)."""
+    given = [v for v in results.values() if v.verdict != NA]
+    return sum(v.verdict == UNDERVALUED for v in given), len(given)
+
+__all__ = ["METHODS", "METHOD_BY_KEY", "short_name", "compute_all", "tally", "Method", "Valuation", "buffett", "dcf", "graham", "lynch",
            "munger", "templeton", "weiss",
            "UNDERVALUED", "FAIR", "OVERVALUED", "NA", "DIVIDEND", "DIVIDEND_GROWTH", "GROWTH",
            "STYLES", "STYLE_ICON"]

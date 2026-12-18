@@ -15,7 +15,7 @@ import red_flags as rf
 import stock_metrics as sm
 import valuations as va
 from views.analysis import (buffett_strategy, discount_cash_flow, graham_strategy, lynch_strategy,
-                            munger_strategy, templeton_strategy, weiss_strategy)
+                            munger_strategy, overview, templeton_strategy, weiss_strategy)
 from views.analysis.ui_helpers import layout, style_tags
 
 COLORS = ["#2a78d6", "#eb6834", "#2ca25f", "#8e5bd0", "#d4a017", "#e0457b"]
@@ -303,7 +303,8 @@ TABS = {"dcf": discount_cash_flow.render, "weiss": weiss_strategy.render,
 st.subheader("Valuations")
 st.caption("Estimates of what a share is worth by different methods. Each rests on assumptions; "
            "use them as a starting point for your own research, not as a price target. "
-           "The tabs run from dividend investing (left) to growth investing (right).")
+           "The Overview tab sums up all verdicts; the method tabs run from dividend investing "
+           "(left) to growth investing (right).")
 with st.expander("Which method fits my investing style?"):
     st.table(pd.DataFrame(
         {m.label: {**{f"{va.STYLE_ICON[st_]} {st_}": "✓" if st_ in m.best_for else ""
@@ -311,7 +312,11 @@ with st.expander("Which method fits my investing style?"):
     st.caption("💰 Dividend: income now from mature, high-yield payers. 🌱 Dividend growth: "
                "quality companies that raise their dividend every year. 🚀 Growth: companies "
                "reinvesting most of their profit, valued on future earnings.")
-for tab, method in zip(st.tabs([m.label for m in va.METHODS]), va.METHODS):
+overview_tab, *method_tabs = st.tabs(["Overview"] + [m.label for m in va.METHODS])
+with overview_tab:
+    st.caption("Every method's verdict at a glance. Open a method's tab for the details.")
+    overview.render(stocks)
+for tab, method in zip(method_tabs, va.METHODS):
     with tab:
         st.caption(method.summary + (f" Method of {method.investor}." if method.investor else ""))
         if method.best_for:

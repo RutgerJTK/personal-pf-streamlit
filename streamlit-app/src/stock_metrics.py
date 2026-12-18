@@ -652,6 +652,9 @@ def analyse(raw: dict) -> dict:
         "current": current,
         "safety": safety,                                 # dividend_safety() breakdown
         "red_flags": flags,                               # red_flags.red_flags() scores
+        # Forward-looking inputs for the value-trap warnings (valuations/traps.py).
+        "revenue_growth_q": _num(info.get("revenueGrowth")),     # last quarter, year on year
+        "short_float": _num(info.get("shortPercentOfFloat")),
         "dividend_months": dividend_months(divs),         # share of years per month
         "payments_per_year": payments_per_year(divs, pd.Timestamp.today()),
         "history": hist,

@@ -65,7 +65,7 @@ class Method:
 def clean_series(s: pd.Series | None) -> pd.Series:
     """Float series with a tz-naive date index, sorted, without missing values."""
     if s is None or len(s) == 0:
-        return pd.Series(dtype=float)
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     s = pd.to_numeric(s, errors="coerce").astype(float).copy()
     s.index = _naive(s.index)
     return s.dropna().sort_index()

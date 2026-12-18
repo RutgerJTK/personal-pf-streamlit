@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import valuations as va  # noqa: E402
-from valuations import buffett, dcf, graham, lynch, munger, templeton, weiss  # noqa: E402
+from valuations import buffett, dcf, graham, lynch, munger, templeton, traps, weiss  # noqa: E402
 
 TODAY = pd.Timestamp("2026-06-30")
 
@@ -361,7 +361,6 @@ def test_templeton_needs_earnings_history():
     assert not v.applicable and "history" in v.reason
 
 
-
 # --- Overview -------------------------------------------------------------------
 
 def test_short_names_for_overview_columns():
@@ -376,3 +375,41 @@ def test_compute_all_and_tally():
     assert given == sum(v.verdict != va.NA for v in results.values())
     assert under == sum(v.verdict == va.UNDERVALUED for v in results.values())
     assert results["graham"].verdict == va.UNDERVALUED
+
+
+# --- Value-trap warnings ----------------------------------------------------------
+
+
+def _trap(stock, name):
+    return next(w for w in traps.value_trap_warnings(stock) if w["warning"] == name)
+
+
+def test_value_traps_quiet_for_a_healthy_company():
+    hist = pd.DataFrame({"operating_margin": [0.20, 0.21, 0.19, 0.20]})
+    s = _stock(current={"pe_trailing": 20.0, "pe_forward": 18.0, "operating_margin": 0.21,
+                        "dividend_per_share": 1.0, "payout_ratio": 0.5, "fcf_payout": 0.6},
+               history=hist, revenue_growth_q=0.06, short_float=0.02)
+    warnings = traps.value_trap_warnings(s)
+    hits, known = traps.count(warnings)
+    assert hits == 0 and known == 5
+    # Plain bools (not numpy), so the page can tell False ("fine") from None ("no data").
+    assert all(w["triggered"] is None or type(w["triggered"]) is bool for w in warnings)
+
+
+def test_value_traps_fire_on_a_cyclical_at_its_peak():
+    hist = pd.DataFrame({"operating_margin": [0.08, 0.10, 0.12, 0.30]})
+    s = _stock(current={"pe_trailing": 6.0, "pe_forward": 9.0, "operating_margin": 0.30,
+                        "dividend_per_share": 1.0, "payout_ratio": 1.2},
+               history=hist, revenue_growth_q=-0.12, short_float=0.15)
+    assert _trap(s, "Earnings expected to fall")["triggered"]      # EPS -33%
+    assert _trap(s, "Peak margins")["triggered"]                    # 30% vs 15% avg
+    assert _trap(s, "Revenue shrinking")["triggered"]
+    assert _trap(s, "Dividend not covered")["triggered"]
+    assert _trap(s, "High short interest")["triggered"]
+
+
+def test_value_traps_fall_back_to_annual_revenue_and_skip_missing_data():
+    s = _stock(revenue=_annual([1000.0, 900.0]))
+    assert _trap(s, "Revenue shrinking")["triggered"]               # -10% last year
+    assert _trap(s, "High short interest")["triggered"] is None
+    assert _trap(s, "Dividend not covered")["value"] == "no dividend"

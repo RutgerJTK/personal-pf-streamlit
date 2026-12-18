@@ -16,7 +16,7 @@ import stock_metrics as sm
 import valuations as va
 from views.analysis import (buffett_strategy, discount_cash_flow, graham_strategy, lynch_strategy,
                             munger_strategy, overview, templeton_strategy, weiss_strategy)
-from views.analysis.ui_helpers import layout, style_tags
+from views.analysis.ui_helpers import keep_height, layout, style_tags
 
 COLORS = ["#2a78d6", "#eb6834", "#2ca25f", "#8e5bd0", "#d4a017", "#e0457b"]
 SUGGESTIONS = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "KO", "JNJ", "PG", "O",
@@ -122,16 +122,27 @@ st.title("🔎 Stock Analysis")
 st.caption("Screening and valuation from Yahoo Finance data. Figures can be delayed, "
            "incomplete or differ from other sources; this is not investment advice.")
 
+TICKER_HELP = (f"Pick one stock to analyse, or up to {sm.MAX_COMPARE} to compare. Use Yahoo "
+               "Finance symbols: US stocks without suffix, others with the exchange suffix "
+               "(.AS Amsterdam, .DE Xetra, .PA Paris, .L London, .SW Swiss).")
+with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+    st.markdown("Tickers", help=TICKER_HELP, width="content")
+    suggest = st.toggle("Show suggestions", value=False, key="sa_suggest",
+                        help="Off: the field only takes what you type. On: clicking the field "
+                             "shows a list of popular tickers.")
+# With suggestions off, the options are just the tickers already chosen (they must stay
+# valid options), and the empty "No results" dropdown is hidden; typing still shows "Add: …".
+if not suggest:
+    st.html('<style>[data-testid="stMultiSelectDropdown"]:has([role="listbox"][data-empty="true"])'
+            '{display: none;}</style>')
 raw_symbols = st.multiselect(
     "Tickers",
-    options=SUGGESTIONS,
+    options=SUGGESTIONS if suggest else list(st.session_state.get("sa_tickers", [])),
     key="sa_tickers",
+    label_visibility="collapsed",
     max_selections=sm.MAX_COMPARE,
     accept_new_options=True,
     placeholder="Type a Yahoo Finance ticker, e.g. AAPL, ASML.AS, SHEL.L",
-    help=f"Pick one stock to analyse, or up to {sm.MAX_COMPARE} to compare. Use Yahoo "
-         "Finance symbols: US stocks without suffix, others with the exchange suffix "
-         "(.AS Amsterdam, .DE Xetra, .PA Paris, .L London, .SW Swiss).",
 )
 symbols = list(dict.fromkeys(s.strip().upper() for s in raw_symbols if s.strip()))
 
@@ -312,15 +323,17 @@ with st.expander("Which method fits my investing style?"):
     st.caption("💰 Dividend: income now from mature, high-yield payers. 🌱 Dividend growth: "
                "quality companies that raise their dividend every year. 🚀 Growth: companies "
                "reinvesting most of their profit, valued on future earnings.")
-overview_tab, *method_tabs = st.tabs(["Overview"] + [m.label for m in va.METHODS])
-with overview_tab:
-    st.caption("Every method's verdict at a glance. Open a method's tab for the details.")
-    overview.render(stocks)
-for tab, method in zip(method_tabs, va.METHODS):
-    with tab:
-        st.caption(method.summary + (f" Method of {method.investor}." if method.investor else ""))
-        if method.best_for:
-            st.caption(style_tags(method))
-        TABS[method.key](stocks, color)
-        with st.expander("How does this work?"):
-            st.markdown(method.explanation)
+with st.container(key="valuation_tabs"):
+    overview_tab, *method_tabs = st.tabs(["Overview"] + [m.label for m in va.METHODS])
+    with overview_tab:
+        st.caption("Every method's verdict at a glance. Open a method's tab for the details.")
+        overview.render(stocks)
+    for tab, method in zip(method_tabs, va.METHODS):
+        with tab:
+            st.caption(method.summary + (f" Method of {method.investor}." if method.investor else ""))
+            if method.best_for:
+                st.caption(style_tags(method))
+            TABS[method.key](stocks, color)
+            with st.expander("How does this work?"):
+                st.markdown(method.explanation)
+keep_height("valuation_tabs", reset_on=",".join(symbols))
